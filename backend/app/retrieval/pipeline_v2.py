@@ -1487,6 +1487,9 @@ async def retrieve_v2(raw_query: str, top_k_judgments: int = 5, top_k_sections: 
         row = {"judgment_id": jid, "relevance": float(relevance), "pinned": bool(item.get("pinned")),
                # A case number the user typed — the one pin a narrative keeps "high".
                "case_number": bool(item.get("pinned")) and str(item.get("exact_reason", "")).startswith("case number"),
+               # The user named this case, by number or by its parties (exact_match._names_a_case).
+               "lookup": bool(item.get("pinned")) and (str(item.get("exact_reason", "")).startswith("case number")
+                                                       or "(lookup)" in str(item.get("exact_reason", ""))),
                "heading": item.get("heading", ""), "rrf": item.get("rrf", 0.0),
                # How many independent retrievers put this judgment first.
                "n_first": sum(1 for r in ranks.values() if r == 1),
@@ -1595,6 +1598,15 @@ async def retrieve_v2(raw_query: str, top_k_judgments: int = 5, top_k_sections: 
         except Exception as e:
             logger.warning(f"rest-of-query check failed, not applying it: {e}")
         kept, notice = _section_order(rows, kept, section_hits, section_label, floor, rest, rest_ok)
+    # A lookup: a short query that names a case, by its number ("Criminal
+    # Petition No. 588-L of 2023") or its parties ("Syeda Ayesha Subhani v. The
+    # State"), shows that case and nothing else. Below it the cross-encoder
+    # scores other judgments' headers ("Criminal Petition No. 952 of 2023")
+    # near 1.0 on the shared words alone; they are not what was asked for.
+    # A description that cites a case keeps its other results (EXACT_LOOKUP_ONLY).
+    named = [r for r in rows if r.get("lookup")]
+    if named and not is_narrative and opt("EXACT_LOOKUP_ONLY", True):
+        kept = named
     passed = kept
     kept = kept[:top_k_judgments]
     if not kept:

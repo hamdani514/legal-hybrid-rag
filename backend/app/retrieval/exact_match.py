@@ -332,6 +332,24 @@ class ExactMatchRetriever:
             explained |= {t for t in match_tokens(name) if t in query_tokens}
         return sum(self._idf.get(t, 1.0) for t in explained) / mass if mass else 0.0
 
+    @staticmethod
+    def _names_a_case(query_tokens: set[str], entry: _Entry, text: str) -> bool:
+        """Whether a party hit is the user naming a case ("Syeda Ayesha Subhani
+        v. The State"), not a topic that shares words with a party ("sales tax
+        refund withheld by the Federal Board of Revenue"): the words matched
+        include two names, words that are not English, or one with "v." / "vs" /
+        "versus" between the parties. A lookup shows that case alone
+        (pipeline_v2, EXACT_LOOKUP_ONLY)."""
+        from app.retrieval.query_spelling import english_words
+
+        english = english_words()
+        if not english:
+            return False
+        matched = {t for name in entry["parties"] for t in match_tokens(name) if t in query_tokens}
+        names = [t for t in matched if t.isalpha() and t not in english]
+        versus = re.search(r"\b(?:v|vs|versus)\b\.?", text, re.I) is not None
+        return len(names) >= 2 or (len(names) >= 1 and versus)
+
     def match(self, analysis: QueryAnalysis, k: int) -> list[Candidate]:
         text = analysis.get("cleaned") or analysis.get("raw") or ""
         refs = analysis.get("case_refs")
@@ -364,7 +382,8 @@ class ExactMatchRetriever:
                 qcov = self._query_coverage(query_tokens, entry)
                 if qcov >= MIN_QUERY_COVERAGE:
                     party_cov = (score - 0.5) / 0.4
-                    scored[judgment_id] = (0.5 + 0.4 * party_cov * qcov, "party name", not narrative)
+                    why = "party name (lookup)" if self._names_a_case(query_tokens, entry, text) else "party name"
+                    scored[judgment_id] = (0.5 + 0.4 * party_cov * qcov, why, not narrative)
 
         ranked = sorted(scored.items(), key=lambda kv: (-kv[1][0], kv[0]))[:k]
         out: list[Candidate] = []
