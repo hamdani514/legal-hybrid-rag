@@ -40,6 +40,46 @@ def is_downloaded(model: str, cache: Path | None = None) -> bool:
     return False
 
 
+def preload_native_libraries(attempts: int = 4, pause_s: float = 1.5) -> str:
+    """Load torchvision's native operator library (_C.pyd / _C.so) before
+    anything imports torchvision, retrying if Windows refuses it.
+
+    torchvision loads _C silently: when the load fails it carries on without
+    its operators and then dies one step later with "operator torchvision::nms
+    does not exist", which reaches the app as "Could not import module
+    'PreTrainedModel'" (transformers imports torchvision) and stops the server
+    starting. On the development PC this happened intermittently, the same
+    command working on the next try: the pattern of a large library file being
+    briefly locked (antivirus scanning it as it loads) or short of memory. A
+    few spaced retries get past that; the real error is logged, and
+    TORCHVISION_WARN_WHEN_EXTENSION_LOADING_FAILS makes torchvision say it too.
+    Returns what happened, for the startup log.
+    """
+    import glob
+    import importlib.util
+    import time
+
+    os.environ.setdefault("TORCHVISION_WARN_WHEN_EXTENSION_LOADING_FAILS", "1")
+    spec = importlib.util.find_spec("torchvision")
+    if spec is None or not spec.submodule_search_locations:
+        return "torchvision not installed"
+    folder = list(spec.submodule_search_locations)[0]
+    found = [p for p in glob.glob(os.path.join(folder, "_C.*")) if p.endswith((".pyd", ".so"))]
+    if not found:
+        return "torchvision native library not found"
+    errors: list[str] = []
+    for attempt in range(1, attempts + 1):
+        try:
+            import torch
+
+            torch.ops.load_library(found[0])
+            return "loaded" if attempt == 1 else f"loaded on attempt {attempt} (before: {errors[-1]})"
+        except (OSError, ImportError, RuntimeError) as e:
+            errors.append(f"{type(e).__name__}: {e}")
+            time.sleep(pause_s)
+    return f"FAILED after {attempts} attempts: {errors[-1]}"
+
+
 def prefer_local_models() -> str:
     """Switch Hugging Face to offline when the app's models are on disk.
     Returns what it did, for the startup log."""

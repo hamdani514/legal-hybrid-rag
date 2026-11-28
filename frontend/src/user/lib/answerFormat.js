@@ -181,6 +181,8 @@ export const judgmentShareText = (cite, answer, query) => {
   const out = [label ? `${name} — ${label}` : name];
   const sections = caseSectionsText(cite.card);
   if (sections) out.push(`${caseSectionsLabel(cite.card)}: ${sections}`);
+  const bench = caseBenchText(cite.card);
+  if (bench) out.push(`Bench: ${bench}`);
 
   if (query) out.push('', `Question asked: ${query.trim()}`);
   const offPoint = answer ? offPointReason(answer) : null;
@@ -229,6 +231,9 @@ export const caseJudges = (card) => {
   return [];
 };
 
+/** The bench as one line: "Justice Munib Akhtar, Justice Ayesha A. Malik". */
+export const caseBenchText = (card) => caseJudges(card).join(', ');
+
 /** First sentence of a block of prose, trimmed to a readable length. */
 const firstSentence = (text, limit = 200) => {
   const flat = String(text || '').replace(/\s+/g, ' ').trim();
@@ -266,6 +271,7 @@ export const caseSummaryLines = (card) => {
   const sections = caseSectionsText(card);
   const lines = [
     parties && { label: 'Parties', text: parties },
+    caseBenchText(card) && { label: 'Bench', text: caseBenchText(card) },
     problem && { label: 'Legal problem', text: `${subject}${problem}` },
     sections && { label: caseSectionsLabel(card), text: sections },
     decision && { label: 'Decision', text: decision },

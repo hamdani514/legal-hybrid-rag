@@ -111,6 +111,12 @@ class MoreRequest(BaseModel):
     shown: list[Id] = Field(default_factory=list, max_length=MAX_SHOWN)
     top_k_sections: int = Field(default=3, ge=1, le=6)
     filters: ResultFilters | None = None
+    # The judgments the search itself showed (its first pages). A filter is
+    # always applied to them too: if the server has forgotten the search
+    # (restart) and runs it again, a result chosen by the AI judge may not come
+    # back the same, and a case the reader can see would "not match" its own
+    # judge or parties.
+    known: list[Id] = Field(default_factory=list, max_length=MAX_SHOWN)
 
 
 class MoreResponse(BaseModel):

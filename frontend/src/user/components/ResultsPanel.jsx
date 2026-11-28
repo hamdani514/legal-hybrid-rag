@@ -19,6 +19,7 @@ import {
   caseSections,
   caseSectionsLabel,
   caseSectionsText,
+  caseBenchText,
   caseSummaryLines,
   fitSection,
   isEmptyAnswer,
@@ -109,6 +110,18 @@ const opensInNewTab = () => {
   } catch {
     return false;
   }
+};
+
+/** The judges who decided the case (the server names each one way). */
+const BenchLine = ({ card, className = 'mt-2' }) => {
+  const bench = caseBenchText(card);
+  if (!bench) return null;
+  return (
+    <p className={`font-ui text-[11px] leading-relaxed text-ash-700 ${className}`}>
+      <span className="mr-1.5 text-[10px] font-bold uppercase tracking-wider text-ash-500">Bench</span>
+      {bench}
+    </p>
+  );
 };
 
 /** The legal sections a case is about, as small labels. */
@@ -264,6 +277,7 @@ const CiteRow = ({ cite, can, onLocked }) => (
           </p>
         )}
         <SectionChips card={cite.card} className="mt-1.5" />
+        <BenchLine card={cite.card} className="mt-1" />
       </div>
     </div>
     <div className="flex flex-shrink-0 flex-wrap gap-2 self-end sm:self-center">
@@ -380,7 +394,7 @@ const cardSchedule = (card, start) => {
   s.parties = t;
   t += typeDuration(cardParties(card));
   s.chips = t;
-  t += caseSections(card).length ? REVEAL_MS : 0;
+  t += caseSections(card).length || caseBenchText(card) ? REVEAL_MS : 0;
   s.summary = t;
   t += typeDuration(cardSummaryText(card));
   s.end = t;
@@ -465,6 +479,7 @@ const CardSummary = ({ card, schedule = null }) => {
       <TypedText at={schedule?.parties ?? null} className="mt-1 font-prose text-xs text-ash-600" text={parties} />
       <Reveal at={schedule?.chips ?? null}>
         <SectionChips card={card} />
+        <BenchLine card={card} className="mt-1.5" />
       </Reveal>
       <TypedText
         at={schedule?.summary ?? null}
@@ -670,9 +685,10 @@ const JudgmentBlock = ({ cite, index, total, query, can, onLocked, schedule = nu
             </div>
             </Reveal>
           )}
-          {/* Which sections the case is about, above the analysis. */}
+          {/* Which sections the case is about, and who decided it, above the analysis. */}
           <Reveal at={timeline?.chips ?? null}>
             <SectionChips card={cite.card} className="mt-4" />
+            <BenchLine card={cite.card} className={caseSections(cite.card).length ? 'mt-1.5' : 'mt-4'} />
           </Reveal>
           {sections.map((section, sIdx) => (
             <Reveal key={sIdx} at={timeline ? timeline.sections[sIdx] : null}>
@@ -949,7 +965,15 @@ const useFilteredPages = (message, onLocked, initialFilters) => {
       apiFetch('/query/more', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: message.query, shown, top_k_sections: 3, filters }),
+        // known: the cases this search showed, so a filter always finds a case
+        // the reader can see (MoreRequest.known on the server).
+        body: JSON.stringify({
+          query: message.query,
+          shown,
+          top_k_sections: 3,
+          filters,
+          known: (message.citations || []).map((c) => c.judgment_id).slice(0, 100),
+        }),
       })
     );
     if (await upgradeDetail(res)) {

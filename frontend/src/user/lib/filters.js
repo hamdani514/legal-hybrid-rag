@@ -119,6 +119,11 @@ export const caseDate = (card) => {
 // Titles that are not part of a judge's name (see orchestrator._JUDGE_TITLES).
 const JUDGE_TITLES = new Set(['justice', 'mr', 'mrs', 'ms', 'miss', 'j', 'cj', 'hcj', 'acj', 'chief',
   'the', 'hon', 'honourable', 'honorable', 'sir', 'dr']);
+// Between two judges typed in the Judge field (orchestrator._JUDGE_SPLIT).
+const JUDGE_SPLIT = /\s*(?:[,;&]|\band\b)\s*/i;
+// Words that join parties in a case title (orchestrator._PARTY_JOINERS).
+const PARTY_JOINERS = new Set(['v', 'vs', 'versus', 'and', 'others', 'other', 'ors', 'another', 'anr',
+  'through', 'thr', 'its', 'etc', 'the']);
 
 /** Lower-case letters and digits only: "C_P_L_A_3031" -> "cpla3031". */
 const compact = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -139,10 +144,13 @@ export const matchesFilters = (cite, f) => {
 
   if (f.outcome && String(card.outcome || '') !== f.outcome) return false;
 
-  const judgeWords = words(f.judge, JUDGE_TITLES);
-  if (judgeWords.length) {
-    const found = caseJudges(card).some((j) => judgeWords.every((w) => compact(j).includes(w)));
-    if (!found) return false;
+  // Each judge typed ("Mansoor Ali Shah, Ayesha Malik") must be on the bench.
+  const judgeGroups = String(f.judge || '').split(JUDGE_SPLIT)
+    .map((part) => words(part, JUDGE_TITLES)).filter((g) => g.length);
+  if (judgeGroups.length) {
+    const judges = caseJudges(card);
+    const all = judgeGroups.every((group) => judges.some((j) => group.every((w) => compact(j).includes(w))));
+    if (!all) return false;
   }
 
   if (f.from || f.to) {
@@ -153,7 +161,8 @@ export const matchesFilters = (cite, f) => {
     if (f.to && when > new Date(`${f.to}T23:59:59`)) return false;
   }
 
-  const queryWords = words(f.query);
+  // "Agha Siraj Durrani vs NAB": the joining words are not names.
+  const queryWords = words(f.query, PARTY_JOINERS);
   if (queryWords.length) {
     const hay = compact([card.case_display, cite.filename, cite.judgment_id, card.appellant,
                          card.respondent, card.subject].filter(Boolean).join(' '));

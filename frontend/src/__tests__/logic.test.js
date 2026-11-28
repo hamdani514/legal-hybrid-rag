@@ -52,6 +52,26 @@ describe('filters', () => {
     expect(matchesFilters(cite, f({ judge: 'Yahya Nisar' }))).toBe(false);
   });
 
+  it('judge: several judges typed must all be on the bench', () => {
+    for (const j of ['Saqib Nisar, Yahya Afridi', 'Afridi and Nisar', 'Nisar & Afridi']) {
+      expect(matchesFilters(cite, f({ judge: j }))).toBe(true);
+    }
+    expect(matchesFilters(cite, f({ judge: 'Saqib Nisar, Munib Akhtar' }))).toBe(false);
+  });
+
+  it('party: "vs", "versus" and "through" are not names', () => {
+    for (const q of ['Maqbool Ahmed vs NAB', 'Maqbool versus NAB', 'Maqbool Ahmed v. NAB', 'NAB through Chairman']) {
+      expect(matchesFilters(cite, f({ query: q }))).toBe(true);
+    }
+    expect(matchesFilters(cite, f({ query: 'Maqbool vs FIA' }))).toBe(false);
+  });
+
+  it('the bench is in the summary', () => {
+    const lines = caseSummaryLines(cite.card);
+    expect(lines.find((l) => l.label === 'Bench').text).toBe('Justice Mian Saqib Nisar, HCJ, Justice Yahya Afridi');
+    expect(caseSummaryLines({ appellant: 'A', respondent: 'B' }).some((l) => l.label === 'Bench')).toBe(false);
+  });
+
   it('date range: DD.MM.YYYY dates are read correctly', () => {
     expect(caseDate(cite.card).getMonth()).toBe(4); // May, not April
     expect(matchesFilters(cite, f({ from: '2021-05-01', to: '2021-05-31' }))).toBe(true);

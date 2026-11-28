@@ -161,7 +161,8 @@ async def more(body: MoreRequest, request: Request) -> MoreResponse:
     try:
         async with search_slots().slot():
             result = await more_results(
-                body.query, body.shown, top_k_sections=body.top_k_sections, filters=filters
+                body.query, body.shown, top_k_sections=body.top_k_sections, filters=filters,
+                known=body.known,
             )
     except HTTPException:
         raise

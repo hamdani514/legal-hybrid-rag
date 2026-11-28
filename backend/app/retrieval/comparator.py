@@ -40,7 +40,7 @@ from loguru import logger
 
 from app.retrieval.contracts import ANSWER_ERROR, ANSWER_RATE_LIMITED, ANSWER_READY
 from app.retrieval.llm_responder import ERROR_RESPONSE, _complete, status_of
-from app.retrieval.orchestrator import build_judgment_context
+from app.retrieval.orchestrator import _cards_for, build_judgment_context
 
 # The columns of the comparison table, in the order they are shown. Each is
 # something a researcher would actually line up across cases.
@@ -184,7 +184,17 @@ async def compare_judgments(judgment_ids: list[str]) -> dict:
         return {"fields": [{"key": k, "label": l} for k, l in FIELDS], "rows": [], "rate_limited": False}
 
     logger.info(f"Comparing {len(judgment_ids)} judgments")
-    rows = await asyncio.gather(*(compare_one(jid) for jid in judgment_ids))
+    rows, cards = await asyncio.gather(
+        asyncio.gather(*(compare_one(jid) for jid in judgment_ids)),
+        _cards_for(list(judgment_ids)),
+    )
+    # The bench as the case card records it, each judge named as everywhere
+    # else in the app, rather than the model's reading of the header (which
+    # can come back empty, or with a scanning error in a name).
+    for row in rows:
+        judges = (cards.get(row["judgment_id"]) or {}).get("bench")
+        if isinstance(judges, list) and judges:
+            row["bench"] = ", ".join(judges)
 
     return {
         "fields": [{"key": key, "label": label} for key, label in FIELDS],

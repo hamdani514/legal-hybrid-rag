@@ -1014,7 +1014,8 @@ async def _filtered_page(session: dict, shown: set[str], allowed: set[str]) -> t
     return page, more
 
 
-async def more_v2(raw_query: str, shown: list[str], top_k_sections: int = 3, matcher=None) -> dict:
+async def more_v2(raw_query: str, shown: list[str], top_k_sections: int = 3, matcher=None,
+                  known: list[str] | None = None) -> dict:
     """The next page of judgments for a query whose first page was ``shown``.
 
     Returns parent_results / stage2_results / candidates / reasons in
@@ -1039,6 +1040,13 @@ async def more_v2(raw_query: str, shown: list[str], top_k_sections: int = 3, mat
 
     filtered_more = None
     async with session["lock"]:
+        # The judgments the search showed the reader are relevant by its own
+        # verdict, even if this session was recomputed (server restart) and a
+        # result chosen by the LLM judge did not come back the same: a filter
+        # must find a case the reader can see (orchestrator.more_results).
+        if matcher is not None and known:
+            in_order = set(session["order"])
+            session["order"] = [j for j in dict.fromkeys(known) if j not in in_order] + session["order"]
         if matcher is None:
             page = await _next_page(session, shown_set)
         else:

@@ -14,9 +14,12 @@ import logging
 # Before anything imports the model libraries: use the models already on this
 # machine instead of first asking huggingface.co, which fails on some networks
 # (a phone hotspot) and left search "NOT ready". app/local_models.py.
-from app.local_models import prefer_local_models
+from app.local_models import preload_native_libraries, prefer_local_models
 
 _MODELS_MODE = prefer_local_models()
+# Also before the model libraries: torchvision's native library, retried if
+# Windows refuses it (it failed intermittently and stopped the server starting).
+_NATIVE_LIBS = preload_native_libraries()
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -67,6 +70,8 @@ def _warn_about_deployment() -> None:
 async def lifespan(app: FastAPI):
     logger.info("🚀 Starting application...")
     logger.info(f"AI models: {_MODELS_MODE}")
+    log_native = logger.warning if not _NATIVE_LIBS.startswith("loaded") or "attempt" in _NATIVE_LIBS else logger.info
+    log_native(f"torchvision native library: {_NATIVE_LIBS}")
 
     # Refuses to start with a weak JWT_SECRET.
     check_security_config()
@@ -148,6 +153,14 @@ async def lifespan(app: FastAPI):
                 logger.info("🔥 Pipeline v2 warm")
         except Exception as e:
             logger.warning(f"Pipeline warm-up skipped: {e}")
+        # The judges' names and the benches read from judgment headers
+        # (orchestrator.benches), so the first search does not build them.
+        try:
+            from app.retrieval.orchestrator import benches
+
+            await benches()
+        except Exception as e:
+            logger.warning(f"Bench names warm-up skipped: {e}")
 
     app.state.warmup = asyncio.create_task(_warm())
 

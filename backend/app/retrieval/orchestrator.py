@@ -299,11 +299,62 @@ async def _documents_meta_for(judgment_ids: list[str]) -> dict[str, dict]:
     return meta
 
 
+# The benches, built from every card on first use and kept for BENCH_NAMES_TTL_S:
+#   names    each judge's name as the archive knows it (bench.canonical_names)
+#   headers  for a card whose bench the extractor missed (about one in seven),
+#            the judges listed at the head of the judgment (bench.bench_from_header)
+BENCH_NAMES_TTL_S = 6 * 3600
+_benches: dict = {"at": 0.0, "names": {}, "headers": {}}
+_benches_lock = asyncio.Lock()
+
+
+async def benches() -> dict:
+    """{"names": {name key: name}, "headers": {judgment id: [judges]}}; empty
+    when the cards cannot be read."""
+    if _benches["names"] and time.monotonic() - _benches["at"] < BENCH_NAMES_TTL_S:
+        return _benches
+    async with _benches_lock:
+        if _benches["names"] and time.monotonic() - _benches["at"] < BENCH_NAMES_TTL_S:
+            return _benches
+        if db.database is None:
+            return _benches
+        from collections import Counter
+        from app.retrieval.bench import bench_from_header, canonical_names, clean_bench
+        try:
+            counts: Counter = Counter()
+            missing: list[str] = []
+            async for c in db.database.case_cards.find({}, {"_id": 0, "judgment_id": 1, "bench": 1}):
+                judges = clean_bench(c.get("bench"))
+                if judges:
+                    counts.update(judges)
+                elif c.get("judgment_id"):
+                    missing.append(c["judgment_id"])
+            headers: dict[str, list[str]] = {}
+            if missing:
+                async for n in db.database.nodes.find({"pdf_id": {"$in": missing}, "section_type": "HEADER_CORAM"},
+                                                      {"_id": 0, "pdf_id": 1, "text": 1}):
+                    if n["pdf_id"] not in headers:
+                        judges = bench_from_header(n.get("text"))
+                        if judges:
+                            headers[n["pdf_id"]] = judges
+                            counts.update(judges)
+            names = await asyncio.to_thread(canonical_names, dict(counts))
+        except Exception as e:  # names as cleaned, without the archive-wide spelling
+            logger.warning(f"Judge names could not be built: {e}")
+            return _benches
+        _benches.update(at=time.monotonic(), names=names, headers=headers)
+        logger.info(f"Benches: {len(names)} judge names; {len(headers)} of {len(missing)} missing benches read from headers")
+        return _benches
+
+
 async def _cards_for(judgment_ids: list[str]) -> dict[str, dict]:
     """Map judgment ids to the display fields of their case cards ({} if none)."""
     if db.database is None or not judgment_ids:
         return {}
+    from app.retrieval.bench import tidy_bench
     from app.retrieval.case_sections import case_sections, provisions
+    known = await benches()
+    names, headers = known["names"], known["headers"]
     try:
         cursor = db.database.case_cards.find(
             {"judgment_id": {"$in": judgment_ids}},
@@ -312,6 +363,11 @@ async def _cards_for(judgment_ids: list[str]) -> dict[str, dict]:
         cards = {}
         async for c in cursor:
             card = {f: c[f] for f in CARD_FIELDS if c.get(f) not in (None, "", [])}
+            # One entry per judge, each named one way across the archive: the
+            # results, summary, analysis, comparison and Judge filter all use it.
+            judges = tidy_bench(card.get("bench") or headers.get(c["judgment_id"]), names)
+            if judges:
+                card["bench"] = judges
             # Which sections the case is about (shown on the result, its summary
             # and its analysis), and every provision it involves (what the
             # Section filter matches): app/retrieval/case_sections.py.
@@ -649,6 +705,11 @@ def _card_date(raw) -> "date | None":
 # is found by "Saqib Nisar", "Mian Saqib Nisar" or "Justice Saqib Nisar".
 _JUDGE_TITLES = {"justice", "mr", "mrs", "ms", "miss", "j", "cj", "hcj", "acj", "chief",
                  "the", "hon", "honourable", "honorable", "sir", "dr"}
+# Between two judges typed in the Judge field.
+_JUDGE_SPLIT = __import__("re").compile(r"\s*(?:[,;&]|\band\b)\s*", __import__("re").I)
+# Words that join parties in a case title, not part of a name.
+_PARTY_JOINERS = {"v", "vs", "versus", "and", "others", "other", "ors", "another", "anr", "through", "thr",
+                  "its", "etc", "the"}
 
 
 def _compact(text) -> str:
@@ -680,13 +741,17 @@ def matches_filters(judgment_id: str, card: dict, filename: str, filters: dict) 
     if outcome and str(card.get("outcome") or "") != outcome:
         return False
 
-    judge_words = _words(filters.get("judge"), _JUDGE_TITLES)
-    if judge_words:
+    # Judge: each judge typed ("Mansoor Ali Shah, Ayesha Malik", "A and B")
+    # must be on the bench; one judge carries all the words of its name.
+    judge_groups = [g for g in (_words(part, _JUDGE_TITLES) for part in _JUDGE_SPLIT.split(str(filters.get("judge") or "")))
+                    if g]
+    if judge_groups:
+        from app.retrieval.bench import clean_bench
         bench = card.get("bench")
-        judges = [str(j) for j in bench if j] if isinstance(bench, list) else ([str(bench)] if bench else [])
-        # One judge on the bench must carry every word typed.
-        if not any(all(w in _compact(j) for w in judge_words) for j in judges):
-            return False
+        judges = clean_bench(bench) or ([str(j) for j in bench if j] if isinstance(bench, list) else [])
+        for group in judge_groups:
+            if not any(all(w in _compact(j) for w in group) for j in judges):
+                return False
 
     start, end = str(filters.get("from") or "").strip(), str(filters.get("to") or "").strip()
     if start or end:
@@ -704,7 +769,9 @@ def matches_filters(judgment_id: str, card: dict, filename: str, filters: dict) 
     # Case number or party: every word typed must appear, ignoring spaces, dots
     # and underscores — "C.P.L.A. 3031 2021" finds judgement_C_P_L_A_3031_2021,
     # "3031 of 2021" finds "Civil Petition No. 3031 of 2021".
-    query_words = _words(filters.get("query"))
+    # Words that join two parties are not part of either: "Agha Siraj Durrani
+    # vs NAB" finds the case, as does "versus", "and others", "through".
+    query_words = _words(filters.get("query"), _PARTY_JOINERS)
     if query_words:
         hay = _compact(" ".join(str(x) for x in (card.get("case_display"), filename, judgment_id,
                                                 card.get("appellant"), card.get("respondent"),
@@ -735,7 +802,8 @@ def _filter_matcher(filters: dict):
 
 
 async def more_results(
-    raw_query: str, shown: list[str], top_k_sections: int = 3, filters: dict | None = None
+    raw_query: str, shown: list[str], top_k_sections: int = 3, filters: dict | None = None,
+    known: list[str] | None = None,
 ) -> dict:
     """The next page of judgments for a search ("More relevant cases").
 
@@ -744,9 +812,10 @@ async def more_results(
     nothing here repeats the search. No analysis is generated: every result is
     ``on_demand`` and spends Gemini quota only if the user opens it.
 
-    With ``filters`` (outcome, from, to, query, judge), the page is the next
-    judgments that match them, drawn from every candidate the query found —
-    not only from those already on screen.
+    With ``filters`` (outcome, from, to, query, judge, section), the page is
+    the next judgments that match them, drawn from every candidate the query
+    found — not only from those already on screen. ``known``: the judgments
+    the search itself showed, always among those candidates (see MoreRequest).
 
     Returns:
         ``{"judgments": [...], "has_more": bool}`` — empty on the v1 pipeline,
@@ -758,7 +827,7 @@ async def more_results(
     from app.retrieval.pipeline_v2 import more_v2
 
     matcher = _filter_matcher(filters) if filters_active(filters) else None
-    page = await more_v2(raw_query, shown, top_k_sections=top_k_sections, matcher=matcher)
+    page = await more_v2(raw_query, shown, top_k_sections=top_k_sections, matcher=matcher, known=known)
     parent_results = page.get("parent_results") or []
     if not parent_results:
         return {"judgments": [], "has_more": False}
