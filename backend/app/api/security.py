@@ -373,7 +373,7 @@ async def account_is_active(principal: TokenPayload) -> bool:
     (``tokens_valid_after``): resetting a password ends every other session,
     including one a thief holds.
     """
-    from app.database import db
+    from app.database import db, run_db_op
 
     if db.database is None:
         raise HTTPException(status_code=503, detail="Database is not connected.")
@@ -382,7 +382,9 @@ async def account_is_active(principal: TokenPayload) -> bool:
         super_email = (getattr(settings, "SUPER_ADMIN_EMAIL", "") or "").strip().lower()
         if super_email and getattr(settings, "SUPER_ADMIN_PASSWORD", "") and sub.lower() == super_email:
             return True  # the super admin is configured, not stored
-        doc = await db.database.admins.find_one({"adminid": sub}, {"status": 1, "isActive": 1, "tokens_valid_after": 1})
+        doc = await run_db_op(
+            lambda: db.database.admins.find_one({"adminid": sub}, {"status": 1, "isActive": 1, "tokens_valid_after": 1})
+        )
     else:
         clauses = [{"id": sub}, {"email": sub.lower()}]
         try:
@@ -391,7 +393,9 @@ async def account_is_active(principal: TokenPayload) -> bool:
                 clauses.append({"_id": ObjectId(sub)})
         except Exception:  # noqa: BLE001
             pass
-        doc = await db.database.users.find_one({"$or": clauses}, {"status": 1, "isActive": 1, "tokens_valid_after": 1})
+        doc = await run_db_op(
+            lambda: db.database.users.find_one({"$or": clauses}, {"status": 1, "isActive": 1, "tokens_valid_after": 1})
+        )
     if not doc:
         return False
     valid_after = doc.get("tokens_valid_after")

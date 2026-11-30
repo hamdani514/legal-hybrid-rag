@@ -50,7 +50,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 
 from app.api.security import caller_id
-from app.database import db
+from app.database import db, run_db_op
 from app.api.limits import OptShortText
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -93,15 +93,21 @@ def _preview(messages: list) -> str:
 
 def _summary(doc: dict) -> dict:
     """The row the sidebar/history list shows (never the whole conversation)."""
-    messages = doc.get("messages") or []
+    messages = doc.get("messages")
+    if isinstance(messages, list):
+        count = len(messages)
+        preview = _preview(messages)
+    else:
+        count = int(doc.get("message_count") or 0)
+        preview = _preview(doc.get("preview_messages") or [])
     return {
         "session_id": doc.get("session_id"),
-        "title": doc.get("title") or _preview(messages) or "New research",
+        "title": doc.get("title") or preview or "New research",
         "pinned": bool(doc.get("pinned")),
-        "message_count": len(messages),
+        "message_count": count,
         "created_at": doc.get("created_at"),
         "updated_at": doc.get("updated_at"),
-        "preview": _preview(messages),
+        "preview": preview,
     }
 
 
@@ -131,9 +137,44 @@ async def list_sessions(request: Request, limit: int = 50):
     """The caller's conversations, most recently used first (no message bodies)."""
     key = _user_key(request)
     limit = max(1, min(int(limit or 50), MAX_SESSIONS_PER_USER))
-    cursor = (_collection().find({"user_key": key}, {"_id": 0})
-              .sort([("pinned", -1), ("updated_at", -1)]).limit(limit))
-    return {"sessions": [_summary(doc) async for doc in cursor]}
+    # Compute message_count and the first user preview on the server so we never
+    # stream multi-MB judgment payloads over the network just to draw the sidebar.
+    pipeline = [
+        {"$match": {"user_key": key}},
+        {"$sort": {"pinned": -1, "updated_at": -1}},
+        {"$limit": limit},
+        {
+            "$project": {
+                "_id": 0,
+                "session_id": 1,
+                "title": 1,
+                "pinned": 1,
+                "created_at": 1,
+                "updated_at": 1,
+                "message_count": {"$size": {"$ifNull": ["$messages", []]}},
+                "preview_messages": {
+                    "$slice": [
+                        {
+                            "$filter": {
+                                "input": {"$ifNull": ["$messages", []]},
+                                "as": "m",
+                                "cond": {
+                                    "$and": [
+                                        {"$eq": ["$$m.sender", "user"]},
+                                        {"$ne": ["$$m.text", None]},
+                                        {"$ne": ["$$m.text", ""]},
+                                    ]
+                                },
+                            }
+                        },
+                        1,
+                    ]
+                },
+            }
+        },
+    ]
+    docs = await run_db_op(lambda: _collection().aggregate(pipeline).to_list(length=limit))
+    return {"sessions": [_summary(doc) for doc in docs]}
 
 
 @router.post("/sessions")
@@ -150,7 +191,7 @@ async def create_session(body: SessionCreate, request: Request):
         "created_at": now,
         "updated_at": now,
     }
-    await _collection().insert_one(dict(doc))
+    await run_db_op(lambda: _collection().insert_one(dict(doc)))
 
     # Keep the stored history bounded per user: drop the least recently used.
     try:
@@ -175,7 +216,7 @@ async def create_session(body: SessionCreate, request: Request):
 async def get_session(session_id: str, request: Request):
     """One full conversation, ready to put back on screen."""
     key = _user_key(request)
-    doc = await _collection().find_one({"session_id": session_id, "user_key": key}, {"_id": 0})
+    doc = await run_db_op(lambda: _collection().find_one({"session_id": session_id, "user_key": key}, {"_id": 0}))
     if not doc:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return {**_summary(doc), "messages": doc.get("messages") or []}
@@ -185,7 +226,7 @@ async def get_session(session_id: str, request: Request):
 async def append_messages(session_id: str, body: MessagesAppend, request: Request):
     """Add messages to a conversation, exactly as the screen shows them."""
     key = _user_key(request)
-    doc = await _collection().find_one({"session_id": session_id, "user_key": key}, {"_id": 0})
+    doc = await run_db_op(lambda: _collection().find_one({"session_id": session_id, "user_key": key}, {"_id": 0}))
     if not doc:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     if not body.messages:
@@ -199,7 +240,7 @@ async def append_messages(session_id: str, body: MessagesAppend, request: Reques
         first = _preview(messages)
         if first:
             update["title"] = first[:MAX_TITLE_CHARS]
-    await _collection().update_one({"session_id": session_id, "user_key": key}, {"$set": update})
+    await run_db_op(lambda: _collection().update_one({"session_id": session_id, "user_key": key}, {"$set": update}))
     return _summary({**doc, **update})
 
 
@@ -219,8 +260,9 @@ async def update_session(session_id: str, body: SessionPatch, request: Request):
         raise HTTPException(status_code=400, detail="Nothing to change.")
     # Pinning deliberately does NOT touch updated_at: it must not reorder the
     # conversation list by pretending the conversation was just used.
-    result = await _collection().update_one(
-        {"session_id": session_id, "user_key": key}, {"$set": update})
+    result = await run_db_op(
+        lambda: _collection().update_one({"session_id": session_id, "user_key": key}, {"$set": update})
+    )
     if not result.matched_count:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return {"session_id": session_id, **update}
@@ -230,7 +272,7 @@ async def update_session(session_id: str, body: SessionPatch, request: Request):
 async def delete_session(session_id: str, request: Request):
     """Delete one conversation."""
     key = _user_key(request)
-    result = await _collection().delete_one({"session_id": session_id, "user_key": key})
+    result = await run_db_op(lambda: _collection().delete_one({"session_id": session_id, "user_key": key}))
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail="Conversation not found.")
     return {"deleted": session_id}
@@ -240,7 +282,7 @@ async def delete_session(session_id: str, request: Request):
 async def clear_sessions(request: Request):
     """Delete every conversation the caller owns."""
     key = _user_key(request)
-    result = await _collection().delete_many({"user_key": key})
+    result = await run_db_op(lambda: _collection().delete_many({"user_key": key}))
     return {"deleted": result.deleted_count}
 
 

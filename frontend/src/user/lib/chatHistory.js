@@ -28,16 +28,22 @@ const postJson = (url, body) =>
     body: JSON.stringify(body),
   });
 
-/** Every conversation this user has, newest first. [] on any failure. */
-export async function listSessions() {
+/** Fetch conversations with status so callers can tell empty from failed. */
+export async function fetchSessionsResult() {
   try {
     const res = await apiFetch(BASE);
-    if (!res.ok) return [];
+    if (!res.ok) return { ok: false, sessions: [] };
     const data = await readJson(res);
-    return Array.isArray(data?.sessions) ? data.sessions : [];
+    return { ok: true, sessions: Array.isArray(data?.sessions) ? data.sessions : [] };
   } catch {
-    return [];
+    return { ok: false, sessions: [] };
   }
+}
+
+/** Every conversation this user has, newest first. [] on any failure. */
+export async function listSessions() {
+  const { sessions } = await fetchSessionsResult();
+  return sessions;
 }
 
 /** Start a conversation; returns its id, or null if history is unavailable. */

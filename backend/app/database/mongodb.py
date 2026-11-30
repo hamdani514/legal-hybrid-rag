@@ -47,3 +47,13 @@ async def init_mongodb_indexes():
         except Exception as e:  # noqa: BLE001
             logger.error(f"Could not create the users.{keys} index {options or ''}: {e}. "
                          "If it says duplicate key, two accounts share that value: merge or remove one.")
+
+    # 6. Chat history indexes (avoid collection scans and large in-memory sorts).
+    for keys, options in (
+        ("session_id", {"unique": True}),
+        ([("user_key", 1), ("pinned", -1), ("updated_at", -1)], {}),
+    ):
+        try:
+            await db.database.chat_sessions.create_index(keys, **options)
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Could not create chat_sessions index {keys}: {e}")

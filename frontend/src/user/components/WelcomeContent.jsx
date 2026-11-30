@@ -19,7 +19,7 @@ import {
   appendMessages,
   createSession,
   deleteSession,
-  listSessions,
+  fetchSessionsResult,
   loadSession,
   renameSession,
   setPinned,
@@ -95,6 +95,7 @@ const WelcomeContent = () => {
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState('');
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyFailed, setHistoryFailed] = useState(false);
   // Survives a re-render without re-triggering effects: the conversation the
   // next exchange belongs to, even before React has applied setSessionId.
   const sessionRef = useRef('');
@@ -138,9 +139,14 @@ const WelcomeContent = () => {
     if (!userId) return undefined;
     let live = true;
     (async () => {
-      const saved = await listSessions();
+      const result = await fetchSessionsResult();
       if (!live) return;
-      setSessions(saved);
+      if (result.ok) {
+        setSessions(result.sessions);
+        setHistoryFailed(false);
+      } else {
+        setHistoryFailed(true);
+      }
       setHistoryLoading(false);
     })();
     return () => {
@@ -161,7 +167,7 @@ const WelcomeContent = () => {
     // Already on screen, e.g. the conversation the first question just created.
     if (slugMatches(slug, sessionRef.current)) return;
     // The list is needed to turn the address into a conversation.
-    if (historyLoading) return;
+    if (historyLoading || historyFailed) return;
     const match = sessions.find((s) => slugMatches(slug, s.session_id));
     if (!match) {
       // Deleted, mistyped, or another user's conversation.
@@ -174,9 +180,15 @@ const WelcomeContent = () => {
     }
     openSession(match.session_id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, userId, historyLoading, sessions]);
+  }, [slug, userId, historyLoading, historyFailed, sessions]);
 
-  const refreshSessions = async () => setSessions(await listSessions());
+  const refreshSessions = async () => {
+    const result = await fetchSessionsResult();
+    if (result.ok) {
+      setSessions(result.sessions);
+      setHistoryFailed(false);
+    }
+  };
 
   /** The conversation to write into, creating one on the first question. */
   const ensureSession = async (firstQuestion) => {

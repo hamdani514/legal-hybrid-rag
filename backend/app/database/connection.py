@@ -1,10 +1,13 @@
 import asyncio
-from typing import Optional
+from typing import Awaitable, Callable, Optional, TypeVar
 
+from fastapi import HTTPException
 from loguru import logger
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
-from pymongo.errors import OperationFailure
+from pymongo.errors import AutoReconnect, NetworkTimeout, OperationFailure, ServerSelectionTimeoutError
+
+_T = TypeVar("_T")
 
 # Motor + Beanie compatibility patch: forward append_metadata to delegate
 if not hasattr(AsyncIOMotorClient, "append_metadata"):
@@ -50,6 +53,54 @@ def _where(url: str) -> str:
     return rest.rsplit("@", 1)[-1].split("/", 1)[0] or "?"
 
 
+def _mongo_client_options(url: str) -> dict:
+    """Connection-pool timeouts tuned for remote MongoDB Atlas links.
+
+    maxIdleTimeMS recycles idle sockets before NAT/firewalls/Atlas drop them
+    silently (which otherwise triggers AutoReconnect('connection closed')).
+    """
+    opts: dict = {
+        "serverSelectionTimeoutMS": 5000,
+        "connectTimeoutMS": 10000,
+        "socketTimeoutMS": 20000,
+        "maxIdleTimeMS": 45000,
+        "retryReads": True,
+        "retryWrites": True,
+    }
+    lowered = url.lower()
+    if url.startswith("mongodb+srv://") or "tls=true" in lowered or "ssl=true" in lowered:
+        try:
+            import certifi
+
+            opts["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+    return opts
+
+
+async def run_db_op(op: Callable[[], Awaitable[_T]]) -> _T:
+    """Execute a MongoDB operation, retrying once on a dropped connection."""
+    for attempt in range(2):
+        try:
+            return await op()
+        except AutoReconnect as e:
+            if attempt == 0:
+                logger.warning(f"MongoDB connection dropped ({e}); retrying once.")
+                await asyncio.sleep(0.2)
+                continue
+            logger.error(f"MongoDB unreachable after retry: {e}")
+            raise HTTPException(
+                status_code=503,
+                detail="Database connection was interrupted. Please try again.",
+            ) from e
+        except (ServerSelectionTimeoutError, NetworkTimeout) as e:
+            logger.error(f"MongoDB timed out: {e}")
+            raise HTTPException(
+                status_code=503,
+                detail="Database is temporarily unreachable. Please try again.",
+            ) from e
+
+
 async def connect_db(wait_s: float | None = None) -> None:
     """Connect, waiting for MongoDB to come up.
 
@@ -66,11 +117,12 @@ async def connect_db(wait_s: float | None = None) -> None:
     where = _where(settings.MONGO_URL)
     deadline = asyncio.get_running_loop().time() + wait_s
     attempt, delay = 0, 1.0
+    client_opts = _mongo_client_options(settings.MONGO_URL)
     while True:
         attempt += 1
         # Fail a request in 5 s rather than motor's default 30 s when the
         # database is down, here and for every query afterwards.
-        client = AsyncIOMotorClient(settings.MONGO_URL, serverSelectionTimeoutMS=5000)
+        client = AsyncIOMotorClient(settings.MONGO_URL, **client_opts)
         try:
             await client.admin.command("ping")
             # ping works without signing in; listing collections does not, so a
