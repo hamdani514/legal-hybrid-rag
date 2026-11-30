@@ -65,16 +65,20 @@ _TYPE_PATTERNS: list[tuple[str, str]] = [
 ]
 
 # One case number: digits, an optional registry letter, as in "5-Q", "43-Q", "1".
-# The registry suffix accepts any capital: K/L/P/Q are the Supreme Court's branch
-# registries, but other series carry their own (H.R.C. No. 36629-S of 2018), and
-# a suffix the parser refuses is a citation that can never be matched.
-_NUM = r"0*(\d{1,5})\s*(?:-\s*([A-Z])\b)?"
+# After a hyphen the registry suffix accepts any capital: K/L/P/Q are the Supreme
+# Court's branch registries, but other series carry their own (H.R.C. No. 36629-S
+# of 2018), and a suffix the parser refuses is a citation that can never be matched.
+# Users also type the registry without the hyphen ("113L", "113 L"); that form is
+# accepted only for the branch registries K/L/P/Q, so a following word such as
+# "of", "and" or "to" is never read as a registry letter.
+_NUM = r"0*(\d{1,5})(?:(?:\s*-\s*|\s*(?=[KLPQ]\b))([A-Z])\b)?"
 
-# "No.", "Nos.", "Number", with or without the dot and space.
-_NO = r"(?:nos?\.?|numbers?)?\s*"
+# "No.", "Nos.", "No:", "Number", "#", with or without the dot and space.
+_NO = r"(?:nos?[.:]?|numbers?|#)?\s*"
 
-# The year: "of 2014", "/2014", "of 2014.", "-2014".
-_YEAR = r"(?:\s*(?:of|/|-)\s*)((?:19|20)\d{2})\b"
+# The year: "of 2014", "/2014", "of 2014.", "-2014", ", 2014", or just "2014" after a
+# space ("civil appeal 113-L 2010").
+_YEAR = r"(?:\s*(?:of|/|-|,)\s*|\s+)((?:19|20)\d{2})\b"
 
 # A list of numbers: "26-K to 38-K", "06 and 724", "5-Q, 6-Q & 7-Q".
 _NUM_LIST = rf"({_NUM}(?:\s*(?:,|&|and|to|-)\s*{_NUM})*)"
@@ -216,6 +220,38 @@ def case_keys(text: str) -> list[str]:
     return [ref["key"] for ref in parse_case_numbers(text)]
 
 
+# A case number typed without its case type: "113-L/2010", "113L of 2010".
+# With a branch-registry letter it can appear anywhere in a query; without one
+# ("113/2010") it counts only when it is the whole query, since a bare
+# "302/2010" inside a sentence is more likely something else.
+_BARE_WITH_REGISTRY = re.compile(
+    r"(?<![\w.])0*(\d{1,5})\s*-?\s*([KLPQ])\s*(?:/|of|-)\s*((?:19|20)\d{2})\b", re.IGNORECASE)
+_BARE_WHOLE = re.compile(
+    r"^\s*(?:(?:nos?[.:]?|numbers?|#)\s*)?0*(\d{1,5})\s*(?:-\s*([A-Z]))?\s*(?:/|of|-)\s*((?:19|20)\d{2})\s*\.?\s*$",
+    re.IGNORECASE)
+
+
+def bare_case_numbers(text: str) -> list[str]:
+    """Case numbers without a case type, as key suffixes ("113-L-2010").
+
+    Exact match looks these up against every case type, so "113-L/2010" finds
+    Civil Appeal No. 113-L of 2010. Empty when `text` names a case type (then
+    parse_case_numbers handles it).
+    """
+    if not text or parse_case_numbers(text):
+        return []
+    found = [m.groups() for m in _BARE_WITH_REGISTRY.finditer(text)]
+    if not found:
+        whole = _BARE_WHOLE.match(text)
+        found = [whole.groups()] if whole else []
+    out: list[str] = []
+    for number, registry, year in found:
+        suffix = make_key("X", number, registry, year).split("-", 1)[1]
+        if suffix not in out:
+            out.append(suffix)
+    return out
+
+
 if __name__ == "__main__":
     # Every format below was seen in a real header or a real logged query.
     cases = [
@@ -239,6 +275,19 @@ if __name__ == "__main__":
          ["CP-45-2018", "CP-64-2018", "CP-65-2018", "CP-66-2018", "CP-67-2018",
           "CP-68-2018", "CP-69-2018", "CP-70-2018"]),
         ("H.R.C. NO. 36629-S OF 2018", ["HRC-36629-S-2018"]),
+        # How users type it: registry letter without the hyphen, "number", no "of".
+        ("civil appeal number 113L of 2010", ["CA-113-L-2010"]),
+        ("civil appeal no 113 L of 2010", ["CA-113-L-2010"]),
+        ("CA 113L/2010", ["CA-113-L-2010"]),
+        ("Civil Appeal No.113L/2010", ["CA-113-L-2010"]),
+        ("civil appeal 113-L 2010", ["CA-113-L-2010"]),
+        ("civil appeal no 113L 2010", ["CA-113-L-2010"]),
+        ("civil appeal #113-L of 2010", ["CA-113-L-2010"]),
+        ("c.a no 113L of 2010", ["CA-113-L-2010"]),
+        ("criminal petition no: 588l/2023", ["CRP-588-L-2023"]),
+        ("civil appeals no 26K to 28K of 2021", ["CA-26-K-2021", "CA-27-K-2021", "CA-28-K-2021"]),
+        ("Civil Appeal No. 1 of 2020 and others", ["CA-1-2020"]),
+        ("civil appeals nos 6 and 724 of 2016", ["CA-6-2016", "CA-724-2016"]),
         # Must find nothing: no case type, or a year outside the window.
         ("bail granted despite murder charges", []),
         ("Article 199 of the Constitution", []),
@@ -261,6 +310,18 @@ if __name__ == "__main__":
     query = case_keys("what did the court hold in C.A. 5-Q/2014")
     assert header == query == ["CA-5-Q-2014"], f"header {header} != query {query}"
     print("\n  header and query normalise to the same key  OK")
+
+    bare = [("113-L/2010", ["113-L-2010"]), ("113L of 2010", ["113-L-2010"]),
+            ("what was held in 113 L/2010", ["113-L-2010"]), ("113/2010", ["113-2010"]),
+            ("no. 588-l of 2023", ["588-L-2023"]),
+            # Not a bare case number: a type is present, or a number inside a sentence.
+            ("civil appeal 113-L of 2010", []), ("section 302/2010 murder", []),
+            ("judgment dated 18.03.2014", []), ("2010 SCMR 113", [])]
+    for text, expected in bare:
+        got = bare_case_numbers(text)
+        ok = got == expected
+        failures += not ok
+        print(f"  {'OK  ' if ok else 'FAIL'} bare {text[:53]:<53} -> {got}")
 
     assert failures == 0, f"{failures} case-number formats failed"
     print(f"\nOK: {len(cases)} formats normalised.")

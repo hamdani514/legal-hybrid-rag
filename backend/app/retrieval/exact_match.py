@@ -79,7 +79,7 @@ if __package__ in (None, ""):
 
 from loguru import logger
 
-from app.retrieval.case_keys import case_keys as parse_keys
+from app.retrieval.case_keys import bare_case_numbers, case_keys as parse_keys
 from app.retrieval.contracts import NARRATIVE_MIN_WORDS, Candidate, QueryAnalysis, with_ranks
 
 UPLOADS_DIR = Path(__file__).resolve().parents[2] / "uploads"
@@ -217,6 +217,7 @@ class ExactMatchRetriever:
         self.use_cards = use_cards
         self._table: dict[str, _Entry] = {}
         self._key_index: dict[str, set[str]] = {}
+        self._suffix_index: dict[str, set[str]] = {}
         self._idf: dict[str, float] = {}
         self._signature: tuple | None = None
         self._checked_at = 0.0
@@ -294,7 +295,11 @@ class ExactMatchRetriever:
                 names_total += 1
                 df.update(set(match_tokens(name)))
         self._idf = {t: math.log(1 + names_total / n) for t, n in df.items()}
-        self._table, self._key_index = table, key_index
+        # "113-L-2010" -> judgments, for a case number typed without its case type.
+        suffix_index: dict[str, set[str]] = {}
+        for key, ids in key_index.items():
+            suffix_index.setdefault(key.split("-", 1)[1], set()).update(ids)
+        self._table, self._key_index, self._suffix_index = table, key_index, suffix_index
         logger.info(
             f"Exact-match table: {len(table)} judgments "
             f"({sum(e['source'] == 'card' for e in table.values())} from cards), "
@@ -361,6 +366,11 @@ class ExactMatchRetriever:
         for key in keys:
             for judgment_id in self._key_index.get(key, ()):
                 scored[judgment_id] = (1.0, f"case number {key}", True)
+        if not keys:
+            # A number with no case type ("113-L/2010"): any type with that number.
+            for suffix in bare_case_numbers(analysis.get("raw") or text):
+                for judgment_id in self._suffix_index.get(suffix, ()):
+                    scored[judgment_id] = (1.0, f"case number {suffix} (any type)", True)
 
         # Short query: the whole text may be a party name. Narrative: only
         # names that were extracted as names (see "Where party names come from").
