@@ -39,7 +39,7 @@ const EmptyState = () => {
   return (
     <div className="flex-grow flex flex-col items-center justify-center max-w-4xl mx-auto px-4 sm:px-8 pt-20 sm:pt-24 pb-44 w-full select-none animate-[fadeIn_0.5s_ease-out]">
       {/* Welcome Section */}
-      <div className="text-center mb-16">
+      <div className="text-center mb-8 md:mb-16">
         <h2 className="font-display text-4xl sm:text-5xl md:text-6xl text-ash-900 mb-6 tracking-tight leading-tight">
           How can I assist your <span className="serif-italic">research</span> today?
         </h2>
@@ -48,8 +48,8 @@ const EmptyState = () => {
         </p>
       </div>
 
-      {/* Bento Grid Suggested Points */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full">
+      {/* Bento Grid Suggested Points (hidden on mobile to keep new-chat clean) */}
+      <div className="hidden md:grid md:grid-cols-3 gap-6 w-full">
         {cards.map((card, idx) => (
           <div
             key={idx}
@@ -73,7 +73,7 @@ const EmptyState = () => {
       </div>
 
       {/* Tips / Guidance */}
-      <div className="mt-12 flex flex-wrap justify-center gap-x-3 gap-y-3">
+      <div className="mt-4 md:mt-12 flex flex-wrap justify-center gap-x-3 gap-y-3">
         {chips.map((chip, idx) => (
           <div
             key={idx}

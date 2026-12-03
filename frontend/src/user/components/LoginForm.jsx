@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import GoogleAuthButton from './auth/GoogleAuthButton';
 import { apiFetch, setToken } from '../../lib/api';
 import { toast } from '../../lib/toast';
 import useToastOn from '../../lib/useToastOn';
@@ -316,18 +315,6 @@ const LoginForm = () => {
         >
           {loading ? 'Logging in...' : 'Login'}
         </button>
-
-        {/* OR Divider */}
-        <div className="flex items-center justify-center py-1">
-          <div className="flex-1 h-[1px] bg-[#E1E2E4]"></div>
-          <span className="px-4 font-body font-semibold text-xs leading-4 tracking-[1.2px] uppercase text-[#76849F]">
-            or
-          </span>
-          <div className="flex-1 h-[1px] bg-[#E1E2E4]"></div>
-        </div>
-
-        {/* Google Authentication */}
-        <GoogleAuthButton text="Continue with Google" />
       </form>
 
       {/* Footer Link */}

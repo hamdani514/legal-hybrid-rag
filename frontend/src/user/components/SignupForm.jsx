@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import GoogleAuthButton from './auth/GoogleAuthButton';
 import { apiFetch } from '../../lib/api';
 import useToastOn from '../../lib/useToastOn';
 
@@ -236,16 +235,6 @@ const SignupForm = () => {
           >
             {loading ? 'Registering Account...' : 'Create Account'}
           </button>
-
-          <div className="flex items-center justify-center py-2">
-            <div className="flex-1 h-[1px]" style={{ borderTop: '1px solid rgba(197, 198, 205, 0.2)' }}></div>
-            <span className="px-4 font-body font-semibold text-xs leading-4 tracking-[1.2px] uppercase text-[#44474D]">
-              or
-            </span>
-            <div className="flex-1 h-[1px]" style={{ borderTop: '1px solid rgba(197, 198, 205, 0.2)' }}></div>
-          </div>
-
-          <GoogleAuthButton text="Continue with Google" />
         </div>
 
         <div className="flex items-center justify-center gap-1 mt-2">

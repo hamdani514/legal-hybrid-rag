@@ -227,6 +227,29 @@ body {
   filter: blur(5px);
 }
 
+/* Shorter travel and no blur on small screens: less work for weaker GPUs,
+   and large blurs look like a rendering fault on a phone.
+   Declared BEFORE .reveal.is-visible so .is-visible always wins on reveal. */
+@media (max-width: 767px) {
+  .reveal[data-reveal='up'],
+  .reveal[data-reveal='rise'],
+  .reveal[data-reveal='left'],
+  .reveal[data-reveal='right'],
+  .reveal[data-reveal='tilt'] {
+    transform: translate3d(0, 18px, 0);
+    filter: none;
+  }
+
+  .reveal[data-reveal='scale'] {
+    transform: scale(0.97);
+    filter: none;
+  }
+
+  .reveal[data-reveal='fade'] {
+    filter: none;
+  }
+}
+
 .reveal.is-visible {
   opacity: 1;
   transform: none;
@@ -240,24 +263,6 @@ body {
    grid cascades instead of appearing as one block. */
 .reveal-group > * {
   --reveal-delay: calc(var(--i, 0) * var(--stagger, 90ms));
-}
-
-/* Shorter travel and no blur on small screens: less work for weaker GPUs,
-   and large blurs look like a rendering fault on a phone. */
-@media (max-width: 767px) {
-  .reveal[data-reveal='up'],
-  .reveal[data-reveal='rise'],
-  .reveal[data-reveal='left'],
-  .reveal[data-reveal='right'],
-  .reveal[data-reveal='tilt'] {
-    transform: translate3d(0, 18px, 0);
-    filter: blur(4px);
-  }
-
-  .reveal[data-reveal='scale'] {
-    transform: scale(0.97);
-    filter: blur(4px);
-  }
 }
 
 /* On-load entrance for above-the-fold content */

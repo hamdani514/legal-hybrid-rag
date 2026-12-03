@@ -99,6 +99,7 @@ const WelcomeContent = () => {
   // Survives a re-render without re-triggering effects: the conversation the
   // next exchange belongs to, even before React has applied setSessionId.
   const sessionRef = useRef('');
+  const searchAbortRef = useRef(null);
 
   // Authenticate user
   useEffect(() => {
@@ -274,8 +275,20 @@ const WelcomeContent = () => {
     await refreshSessions();
   };
 
+  const abortSearch = (reason = 'stop') => {
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort(reason);
+      searchAbortRef.current = null;
+    }
+  };
+
+  const handleStopQuery = () => abortSearch('stop');
+
+  useEffect(() => () => abortSearch('reset'), []);
+
   /** An empty screen for a new query. */
   function resetConversation() {
+    abortSearch('reset');
     setChatHistory([]);
     sessionRef.current = '';
     setSessionId('');
@@ -332,24 +345,34 @@ const WelcomeContent = () => {
       return;
     }
 
+    abortSearch('reset');
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     setIsSearching(true);
     setComposerFilters(EMPTY_FILTERS);
 
     try {
-      const res = await retryWhileRestarting(() =>
-        apiFetch('/query/search', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            query: queryText,
-            top_k_judgments: PAGE_SIZE,
-            top_k_sections: 3,
-            mode: 'answer',
+      const res = await retryWhileRestarting(
+        () =>
+          apiFetch('/query/search', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              query: queryText,
+              top_k_judgments: PAGE_SIZE,
+              top_k_sections: 3,
+              mode: 'answer',
+            }),
           }),
-        })
+        undefined,
+        { signal: controller.signal }
       );
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
 
       if (!res.ok) {
         const detail = await errorDetail(res);
@@ -374,6 +397,9 @@ const WelcomeContent = () => {
       }
 
       const data = await res.json();
+      if (controller.signal.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       const citations = data.judgments || [];
       // Each search reports the plan it ran under, so the result's tools
       // lock or unlock to match without a separate request.
@@ -418,11 +444,20 @@ const WelcomeContent = () => {
           : '',
       });
     } catch (error) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) {
+        if (controller.signal.reason !== 'reset') {
+          addAiReply(userMessage, { sender: 'ai', text: 'Search stopped.' });
+        }
+        return;
+      }
       console.error('Query pipeline error:', error);
       const errorText = `Unable to reach the backend search service. Make sure the FastAPI server is running.`;
       toast.error('Unable to reach the search service. Please try again in a moment.');
       addAiReply(userMessage, { sender: 'ai', text: errorText });
     } finally {
+      if (searchAbortRef.current === controller) {
+        searchAbortRef.current = null;
+      }
       setIsSearching(false);
     }
   };
@@ -551,6 +586,7 @@ const WelcomeContent = () => {
         {activeTab === 'case' && (
           <ChatInput
             onSend={handleSendQuery}
+            onStop={handleStopQuery}
             filters={composerFilters}
             onFiltersChange={setComposerFilters}
             loading={isSearching}

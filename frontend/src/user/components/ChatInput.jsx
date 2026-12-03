@@ -16,6 +16,7 @@ const MAX_HEIGHT_PX = 260; // about ten lines, then the box scrolls
 
 const ChatInput = ({
   onSend,
+  onStop,
   loading,
   placeholder = DEFAULT_PLACEHOLDER,
   sidebarOpen = true,
@@ -159,23 +160,31 @@ const ChatInput = ({
             </span>
           )}
 
-          <button
-            type="submit"
-            disabled={loading || !query.trim()}
-            title="Send (Enter)"
-            className="grad-btn mb-1 flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-glow transition-all duration-300 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
-          >
-            {loading ? (
-              <svg className="animate-spin h-5 w-5 text-white" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+          {loading && onStop ? (
+            <button
+              type="button"
+              onClick={onStop}
+              title="Stop search"
+              aria-label="Stop search"
+              className="grad-btn mb-1 flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-glow transition-all duration-300 hover:scale-105 active:scale-95"
+            >
+              <svg className="h-4 w-4 text-white" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <rect x="3" y="3" width="10" height="10" rx="2" />
               </svg>
-            ) : (
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={loading || !query.trim()}
+              title="Send (Enter)"
+              aria-label="Send query"
+              className="grad-btn mb-1 flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full text-white shadow-glow transition-all duration-300 hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
+            >
               <span className="material-symbols-outlined" style={{ fontVariationSettings: "'wght' 600" }}>
                 arrow_upward
               </span>
-            )}
-          </button>
+            </button>
+          )}
         </form>
         <p className="text-[10px] text-center text-ash-500 mt-3 uppercase tracking-wider">
           {words > 0 ? `${words} words · ` : ''}Enter to send · Shift+Enter for a new line<span className="hidden sm:inline"> · Verdict AI may provide general legal research; verify all findings with original statutes.</span>

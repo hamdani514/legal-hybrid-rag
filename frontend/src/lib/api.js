@@ -124,9 +124,29 @@ export async function apiFetch(url, options = {}) {
  * an error. Other answers (including 503 "unavailable" with a longer
  * Retry-After) are returned as they are.
  */
-export async function retryWhileRestarting(request, waits = [2000, 4000, 6000], { busyRetries = 2 } = {}) {
+const abortError = () => new DOMException('The operation was aborted.', 'AbortError');
+
+const waitWithSignal = (ms, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+export async function retryWhileRestarting(request, waits = [2000, 4000, 6000], { busyRetries = 2, signal } = {}) {
   let busyLeft = busyRetries;
   for (let attempt = 0; ; attempt += 1) {
+    if (signal?.aborted) throw abortError();
     let wait = null;
     try {
       const res = await request();
@@ -138,10 +158,10 @@ export async function retryWhileRestarting(request, waits = [2000, 4000, 6000], 
         return res;
       }
     } catch (err) {
-      if (attempt >= waits.length) throw err;
+      if (signal?.aborted || err?.name === 'AbortError' || attempt >= waits.length) throw err;
     }
     // A little randomness, so retries from many people do not arrive together.
-    await new Promise((resolve) => setTimeout(resolve, (wait ?? waits[attempt]) + Math.random() * 1000));
+    await waitWithSignal((wait ?? waits[attempt]) + Math.random() * 1000, signal);
   }
 }
 

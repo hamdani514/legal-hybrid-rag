@@ -2,7 +2,7 @@ import asyncio
 import os
 import json
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 import re
 
 from loguru import logger

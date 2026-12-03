@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePlan } from '../lib/plan';
 import { useNavigate, Link } from 'react-router-dom';
 import { relativeTime } from '../lib/chatHistory';
+import { chatPath } from '../lib/chatSlug';
 import DeactivateModal from './DeactivateModal';
 
 /*
@@ -317,10 +318,18 @@ const Sidebar = ({
       );
     }
 
+    const sessionHref = chatPath(s.session_id, s.title);
+
     return (
       <li key={s.session_id} className="group relative">
-        <button
-          onClick={() => onOpenSession?.(s.session_id)}
+        <Link
+          to={sessionHref}
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+              e.preventDefault();
+              onOpenSession?.(s.session_id);
+            }
+          }}
           title={`${s.title}\n${relativeTime(s.updated_at)}`}
           className={`flex w-full items-center rounded-lg py-2 pl-3 pr-9 text-left transition-colors ${
             isActive ? 'bg-white text-ash-900 shadow-soft' : 'text-ash-600 hover:bg-white/60 hover:text-ash-900'
@@ -335,7 +344,7 @@ const Sidebar = ({
             </span>
           )}
           <span className="truncate font-prose text-[13px] leading-5">{s.title}</span>
-        </button>
+        </Link>
 
         <button
           onClick={(e) => {
@@ -351,7 +360,17 @@ const Sidebar = ({
         </button>
 
         {isMenuOpen && (
-          <div className="absolute right-1 top-9 z-50 w-40 overflow-hidden rounded-xl border border-ash-200 bg-white py-1 shadow-lg">
+          <div className="absolute right-1 top-9 z-50 w-44 overflow-hidden rounded-xl border border-ash-200 bg-white py-1 shadow-lg">
+            <a
+              href={sessionHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setMenuFor('')}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-prose text-[13px] text-ash-700 hover:bg-ash-50"
+            >
+              <span className="material-symbols-outlined text-[17px]">open_in_new</span>
+              Open in new tab
+            </a>
             <button
               onClick={() => startRename(s)}
               className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-prose text-[13px] text-ash-700 hover:bg-ash-50"
@@ -492,13 +511,19 @@ const Sidebar = ({
           </button>
         </div>
 
-        <button
-          onClick={onNewQuery}
+        <Link
+          to="/welcome"
+          onClick={(e) => {
+            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+              e.preventDefault();
+              onNewQuery?.();
+            }
+          }}
           className="grad-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 font-ui text-sm font-semibold text-white shadow-glow transition-all duration-300 hover:-translate-y-0.5 hover:shadow-glow-lg active:translate-y-0"
         >
           <span className="material-symbols-outlined">add</span>
           New Research Query
-        </button>
+        </Link>
 
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-visible -mx-2 px-2">
           {loading ? (

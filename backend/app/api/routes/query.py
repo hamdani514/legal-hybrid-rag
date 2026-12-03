@@ -106,6 +106,9 @@ async def search(body: SearchRequest, request: Request) -> SearchResponse:
             mode=mode,
             user_id=_user_id(request),
         )
+    except asyncio.CancelledError:
+        await refund_query(request)
+        raise
     except HTTPException:
         await refund_query(request)
         raise
